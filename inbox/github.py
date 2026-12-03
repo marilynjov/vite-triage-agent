@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from mining.build import CLOSES
+
 API = "https://api.github.com"
 
 
@@ -22,6 +24,20 @@ class Issue:
     body: str
     created_at: str
     url: str
+
+
+@dataclass(frozen=True)
+class PullRequest:
+    number: int
+    title: str
+    body: str
+    base_sha: str
+    head_sha: str
+    merge_sha: str | None  # None until merged (GitHub's test-merge sha is not a real commit)
+    merged: bool
+    files: list[str]
+    diff: str
+    closes: list[int]
 
 
 class GitHubError(Exception):
@@ -68,3 +84,22 @@ class Repo:
     def post_comment(self, number: int, body: str) -> str:
         path = f"/repos/{self.owner}/{self.name}/issues/{number}/comments"
         return self._check(self._http.post(path, json={"body": body}), path).json()["html_url"]
+
+    def issue(self, number: int) -> Issue:
+        path = f"/repos/{self.owner}/{self.name}/issues/{number}"
+        i = self._check(self._http.get(path), path).json()
+        return Issue(i["number"], i["title"], i.get("body") or "", i["created_at"], i["html_url"])
+
+    def pull(self, number: int) -> PullRequest:
+        path = f"/repos/{self.owner}/{self.name}/pulls/{number}"
+        p = self._check(self._http.get(path), path).json()
+        diff = self._check(self._http.get(path, headers={"Accept": "application/vnd.github.diff"}),
+                           path).text
+        files = [f["filename"] for f in self._pages(f"{path}/files", {})]
+        merged = bool(p.get("merged_at"))
+        body = p.get("body") or ""
+        closes = list(dict.fromkeys(int(n) for n in CLOSES.findall(body)))
+        return PullRequest(number=p["number"], title=p["title"], body=body,
+                           base_sha=p["base"]["sha"], head_sha=p["head"]["sha"],
+                           merge_sha=p.get("merge_commit_sha") if merged else None,
+                           merged=merged, files=files, diff=diff, closes=closes)

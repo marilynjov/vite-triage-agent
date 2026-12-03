@@ -247,3 +247,13 @@ def test_only_one_app_variable_is_an_error_naming_the_other(env, missing):
     from inbox.github import GitHubError
     with pytest.raises(GitHubError, match=missing):
         S.github_token(getenv=_env(env), exchange=lambda *a: "x")
+
+
+def test_the_preview_shows_the_fault_approach_and_similar(tmp_path):
+    h = Harness(tmp_path, [1], ["all", "y", "n"])
+    h.outcomes[1] = outcome(1, fault={"path": "src/a.py", "start_line": 3, "end_line": 9,
+                                      "mechanism": "off by one"},
+                            approach=["use <="], similar=[{"issue": 4, "title": "t", "prs": [], "files": []}])
+    h.go()
+    said = "\n".join(h.said)
+    assert "src/a.py:3-9" in said and "off by one" in said and "use <=" in said and "#4" in said

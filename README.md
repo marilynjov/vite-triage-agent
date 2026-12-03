@@ -14,8 +14,10 @@ fix actually changed.
   paired bootstrap intervals, and a test split sealed until the end.
 - **Patch and verify:** the agent writes a patch against the commit before the
   fix, and Docker runs the real fix's own tests on it (fail-to-pass).
-- **Real use:** an on-demand inbox that triages your own repo's open issues and
-  asks before spending or posting a comment.
+- **Real use:** an on-demand inbox that triages your own repo's open issues
+  (files, the likely faulty lines and why, a fix approach, tests to update,
+  similar past fixes) and reviews pull requests (their own tests before and
+  after, plus a structured review), asking before spending or posting.
 
 ## The result
 
@@ -79,7 +81,7 @@ flowchart LR
 | Agent | `agent/` | The tool-use loop, its budgets and caching; the staged pipeline; the patch stage |
 | API | `api/` | FastAPI routes, the provider seam (Anthropic or Ollama), cost accounting, the live-run registry, one typed contract |
 | Evaluation | `eval/` | Every score, ablation, report, the Docker verify harness, the nightly eval and the test-split seal |
-| Inbox | `inbox/` | Triage a repo's open issues on demand and post the answers as comments |
+| Inbox | `inbox/` | Triage a repo's open issues and review its pull requests on demand, posting as a GitHub App |
 | Web | `web/` | React + TypeScript: triage with a live trace, the run browser, the eval dashboard |
 
 **Stack:** Python 3.12, FastAPI, Pydantic, Postgres + pgvector, Ollama
@@ -180,6 +182,42 @@ text and code it reads are sent to Anthropic's API; nothing from the target
 repo is written into this one. `GITHUB_TOKEN=$(gh auth token)` is the easy way
 to get a token that can read a private repo and post comments.
 
+### What a triage answer contains
+
+Besides the files, each answer names the **likely fault** (a line range in one of
+those files, linked, and why it causes the issue), up to three **suggested
+steps**, the **severity** and **reproduction** steps, the **tests to update**
+(test files named after the suspected ones), and **similar past issues** with
+the PRs and files that fixed them. The similar issues and tests are found
+locally for free: the mined issues are embedded once with Ollama and cached.
+
+### Review a fix
+
+```bash
+ENV_FILE=.env.<name> PROVIDER=anthropic python -m inbox review <PR#>
+```
+
+It shows the PR and the issues it closes, then asks, each defaulting to no:
+
+1. **"Run the PR's tests before and after?"** Free and local. It checks out the
+   commit before the PR with the PR's test files laid over it, and the PR's
+   merge commit, each in a throwaway git worktree, and runs `swift test` on the
+   changed suites in both. `fixes` means they failed (or didn't build) before and
+   pass after; `no_change` means they pass both times and so show nothing;
+   `breaks` means they fail after; `no_tests` and `inconclusive` say why there's
+   no answer. Only tests inside a Swift package run; app targets are listed as
+   skipped.
+2. **"Ask Claude to review the fix?"** One structured call (about $0.005, capped
+   by `--max-dollars`, default $0.02) with the issue, the diff and the test
+   result: whether it addresses the issue (yes, partly, no), a 1-5 rating, what's
+   missing and the risks.
+3. **"Your own rating 1-5?"** Optional. `python -m inbox score` reports how often
+   the judge's rating matches yours. Treat the judge as unmeasured until about 10
+   of your ratings agree with it within one point.
+4. **"Post this review on the PR?"** As the GitHub App when configured.
+
+Reviews are recorded in `DATA_DIR/live/reviews.jsonl`.
+
 ### Post as a GitHub App (optional)
 
 By default comments are posted with `GITHUB_TOKEN`, so they appear under your
@@ -271,7 +309,8 @@ repo is public.
 | 06 Multi-step workflow | Piece A, [staged analysis](docs/superpowers/specs/2026-11-02-phase-06a-staged-analysis-design.md): locate → understand → hypothesize under one budget, each run attributed to the stage that lost it against `git blame` gold regions; Piece B, [patch and verify](docs/superpowers/specs/2026-11-02-phase-06b-patch-verify-design.md): a patch stage writes edits against the commit before the fix, graded fail-to-pass on the real fix's unit tests in Docker; Piece C: the run browser at `#/runs` | understand fails most: 25.8% of clean runs lost there (miss + error), vs 16.7% locate, 13.6% hypothesize (40 rows × 2). half of it budget stops, which a per-stage token share and more understand turns would target (a reading, not yet measured). Staged vs agent recall@1 −1.4 pts, interval spans 0, at ~4× the cost. Patch: 29 of 43 unit-tested issues valid; 6 of 25 patchable runs pass (24%), $0.020 per pass; hits pass 3/20, misses 3/9, too few runs to separate them |
 | 07 Production, Piece A ($0) | a sandboxed test container, a nightly retrieval eval, a hand-labelled [failure taxonomy](docs/failure-taxonomy.md), the `#/eval` dashboard, one-command startup | nightly clean recall@10 68.5% (206 rows), unchanged since Phase 03. Of 20 sampled agent misses, 6 never looked past retrieval's top 10 and 5 stopped where the symptom shows |
 | 07 Production, Piece B ($1.15) | prompt caching in the agent loop; the test split, opened once under a seal that records the commit | **held-out test, clean recall@1 (154 issues): 26.6% retrieval, 48.4% grounded, 54.6% agent**; agent vs grounded +6.2 pts, interval [+0.6, +11.9]. Caching cut the agent's cost to $0.0021 per triage |
-| 08 Issue inbox | `python -m inbox`: triage your own repo's open issues on demand, asking before re-indexing, spending and posting; `inbox score` measures it in real use | built and tested with GitHub and the model faked; first live session pending |
+| 08 Issue inbox | `python -m inbox`: triage your own repo's open issues on demand, asking before re-indexing, spending and posting; `inbox score` measures it in real use; posts as a GitHub App | in use on a private Swift repo: about $0.002 an issue |
+| 09 Review a fix | `python -m inbox review N`: a PR's own tests before and after it (free), a structured review (about $0.005), your rating to measure the judge; a richer triage comment | built and tested; the Swift check verified on a real package |
 
 
 ---

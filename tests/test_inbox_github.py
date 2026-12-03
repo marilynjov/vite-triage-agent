@@ -61,3 +61,40 @@ def test_post_comment_sends_the_body_and_returns_the_url():
 def test_a_refusal_names_the_gh_token_fix(status):
     with pytest.raises(GitHubError, match=r"GITHUB_TOKEN=\$\(gh auth token\)"):
         _repo(lambda req: httpx.Response(status, json={"message": "no"})).open_issues()
+
+
+# --- pull requests (Phase 09) ---
+
+PR = {"number": 5, "title": "Widget export", "body": "Adds export.\n\nCloses #3, fixes #50",
+      "base": {"sha": "base1"}, "head": {"sha": "head1"}, "merge_commit_sha": "merge1",
+      "merged_at": "2026-10-18T15:45:26Z"}
+
+
+def _pr_handler(pr, files, diff="diff --git a/x b/x\n"):
+    def handler(req):
+        if req.url.path == "/repos/acme/widgets/pulls/5" and "diff" in req.headers["Accept"]:
+            return httpx.Response(200, text=diff)
+        if req.url.path == "/repos/acme/widgets/pulls/5":
+            return httpx.Response(200, json=pr)
+        if req.url.path == "/repos/acme/widgets/pulls/5/files":
+            return httpx.Response(200, json=[{"filename": f} for f in files])
+        if req.url.path == "/repos/acme/widgets/issues/3":
+            return httpx.Response(200, json=_issue(3))
+        return httpx.Response(404, json={})
+    return handler
+
+
+def test_pull_reads_shas_files_diff_and_closing_refs():
+    p = _repo(_pr_handler(PR, ["a.swift", "Tests/aTests.swift"])).pull(5)
+    assert (p.number, p.base_sha, p.head_sha, p.merge_sha, p.merged) == (5, "base1", "head1", "merge1", True)
+    assert p.files == ["a.swift", "Tests/aTests.swift"] and p.diff.startswith("diff --git")
+    assert p.closes == [3, 50] and p.title == "Widget export"
+
+
+def test_pull_of_an_open_pr_has_no_merge_sha():
+    p = _repo(_pr_handler({**PR, "merged_at": None, "merge_commit_sha": "test-merge"}, [])).pull(5)
+    assert p.merged is False and p.merge_sha is None
+
+
+def test_issue_reads_one_issue():
+    assert _repo(_pr_handler(PR, [])).issue(3).title == "t3"

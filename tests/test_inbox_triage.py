@@ -32,8 +32,16 @@ def search(query, **kw):
     return ["hit"]
 
 
+def NO_SIMILAR(issue):
+    return []
+
+
+def NO_TRACKED(sha):
+    return []
+
+
 def test_triage_returns_the_agents_files_and_cost():
-    o = T.triage(ISSUE, "abc", search_fn=search, run_fn=lambda *a, **k: _run(_result()))
+    o = T.triage(ISSUE, "abc", search_fn=search, similar_fn=NO_SIMILAR, tracked_fn=NO_TRACKED, run_fn=lambda *a, **k: _run(_result()))
     assert (o.issue, o.sha, o.files, o.issue_type, o.confidence) == (7, "abc", ["src/a.py"], "bug", 0.8)
     assert o.turns == 2 and o.tools == {"grep": 2, "read_file": 1}
     assert o.cost_usd == pytest.approx(0.004) and o.error is None
@@ -46,7 +54,7 @@ def test_triage_reads_at_the_given_sha_with_the_issue_date_as_cutoff():
         seen.update(rev=tools.current_rev(), cutoff=cutoff, candidates=candidates)
         return _run(_result())
 
-    T.triage(ISSUE, "abc123", search_fn=search, run_fn=run_fn)
+    T.triage(ISSUE, "abc123", search_fn=search, similar_fn=NO_SIMILAR, tracked_fn=NO_TRACKED, run_fn=run_fn)
     assert seen == {"rev": "abc123", "cutoff": "2026-01-02T00:00:00Z", "candidates": ["hit"]}
 
 
@@ -54,7 +62,7 @@ def test_a_failed_run_is_an_outcome_with_its_cost():
     def run_fn(*a, **k):
         raise RunError("tokens budget reached", _run(None, cost="0.01"))
 
-    o = T.triage(ISSUE, "abc", search_fn=search, run_fn=run_fn)
+    o = T.triage(ISSUE, "abc", search_fn=search, similar_fn=NO_SIMILAR, tracked_fn=NO_TRACKED, run_fn=run_fn)
     assert o.error == "tokens budget reached" and o.files == []
     assert o.cost_usd == pytest.approx(0.02) and o.turns == 2
 
@@ -111,5 +119,5 @@ def test_triage_caps_the_runs_dollars_at_what_the_session_has_left(monkeypatch, 
         seen["dollars"] = budget.max_dollars
         return _run(_result())
 
-    T.triage(ISSUE, "abc", search_fn=search, run_fn=run_fn, max_dollars=cap)
+    T.triage(ISSUE, "abc", search_fn=search, similar_fn=NO_SIMILAR, tracked_fn=NO_TRACKED, run_fn=run_fn, max_dollars=cap)
     assert seen["dollars"] == pytest.approx(expected)

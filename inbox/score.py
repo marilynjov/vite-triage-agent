@@ -34,6 +34,18 @@ def score(runs: list[dict], dataset: list[dict]) -> dict:
             "mrr": mean("mrr"), "waiting": sorted(i for i in latest if i not in gold)}
 
 
+def agreement(reviews: list[dict]) -> dict:
+    """How the judge's ratings compare with yours, over reviews that have both."""
+    pairs = [(r["review"]["rating"], r["my_rating"]) for r in reviews
+             if r.get("review") and r.get("my_rating") is not None]
+    n = len(pairs)
+    if not n:
+        return {"n": 0, "exact": 0.0, "within_1": 0.0, "mean_diff": 0.0}
+    return {"n": n, "exact": sum(a == b for a, b in pairs) / n,
+            "within_1": sum(abs(a - b) <= 1 for a, b in pairs) / n,
+            "mean_diff": sum(a - b for a, b in pairs) / n}
+
+
 def _jsonl(path) -> list[dict]:
     return [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
 
@@ -45,3 +57,8 @@ def main() -> None:
           f"   MRR {s['mrr']:.1%}")
     if s["waiting"]:
         print(f"waiting for a fix: {', '.join(f'#{i}' for i in s['waiting'])}")
+    from .review import REVIEWS
+    a = agreement(_jsonl(REVIEWS))
+    print(f"reviews you also rated: {a['n']}   judge = you {a['exact']:.0%}   within 1 "
+          f"{a['within_1']:.0%}   judge minus you {a['mean_diff']:+.2f}"
+          + ("   (too few to trust the judge yet; aim for about 10)" if a["n"] < 10 else ""))

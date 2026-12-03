@@ -110,6 +110,13 @@ def session(*, repo, repo_path, pin_path: Path = M.PINNED_SHA, ask=input, out=pr
         out(f"#{n}: {', '.join(o.files)} · {o.issue_type} · confidence {o.confidence:.2f} · "
             f"${o.cost_usd:.4f}" + ("" if recommend(o) else
                                     " · probably not a code fix; not recommended to post"))
+        if o.fault:
+            out(f"  likely fault: {o.fault['path']}:{o.fault['start_line']}-{o.fault['end_line']} "
+                f"({o.fault['mechanism'][:120]})")
+        for step in o.approach:
+            out(f"  - {step}")
+        if o.similar:
+            out("  similar: " + ", ".join(f"#{x['issue']}" for x in o.similar))
         url = None
         if yes(q(f"Post this comment to {where}#{n}? [y/N] ")):
             try:
@@ -143,8 +150,10 @@ def github_token(*, getenv=os.getenv, exchange=installation_token) -> tuple[str,
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m inbox")
-    ap.add_argument("command", nargs="?", choices=["score"])
-    ap.add_argument("--max-dollars", type=float, default=0.10)
+    ap.add_argument("command", nargs="?", choices=["score", "review"])
+    ap.add_argument("number", nargs="?", type=int, help="the PR number, for review")
+    ap.add_argument("--max-dollars", type=float, default=None,
+                    help="session cap: $0.10 for triage, $0.02 for a review")
     ap.add_argument("--again", type=int, nargs="*", default=[],
                     help="issue numbers to offer again even if already triaged")
     args = ap.parse_args(argv)
@@ -154,10 +163,18 @@ def main(argv: list[str] | None = None) -> None:
         return
     if C.PROVIDER != "anthropic":
         raise SystemExit("the inbox needs PROVIDER=anthropic (tool use is Claude-only)")
+    if args.command == "review" and args.number is None:
+        raise SystemExit("usage: python -m inbox review <PR number>")
     try:
         token, who = github_token()
         print(f"posting as {who}")
+        if args.command == "review":
+            from .review import review_session
+            review_session(args.number, repo=Repo(M.OWNER, M.NAME, token), repo_path=M.REPO_PATH,
+                           max_dollars=0.02 if args.max_dollars is None else args.max_dollars)
+            return
         session(repo=Repo(M.OWNER, M.NAME, token), repo_path=M.REPO_PATH,
-                max_dollars=args.max_dollars, again=frozenset(args.again))
+                max_dollars=0.10 if args.max_dollars is None else args.max_dollars,
+                again=frozenset(args.again))
     except GitHubError as exc:
         sys.exit(str(exc))

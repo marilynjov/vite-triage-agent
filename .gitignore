@@ -24,3 +24,7 @@ data/nightly/
 
 # Failure taxonomy reading copy (Phase 07a); regenerate with python -m eval.taxonomy sample.
 data/taxonomy-sample.md
+
+# Inbox run records and review worktrees (Phases 08-09), for a corpus whose DATA_DIR is data/.
+data/live/
+data/review-work/
